@@ -47,19 +47,22 @@ def s3():
 def download_prefix(bucket: str, prefix: str, dest: Path) -> None:
     c = s3()
     p = prefix.rstrip("/") + "/"
-    n = 0
-    for page in c.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=p):
-        for o in page.get("Contents", []):
-            rel = o["Key"][len(p):]
-            if not rel:
-                continue
-            f = dest / rel
-            if f.exists() and f.stat().st_size == o["Size"]:
-                continue
-            f.parent.mkdir(parents=True, exist_ok=True)
-            c.download_file(bucket, o["Key"], str(f))
-            n += 1
-    print(f"downloaded {n} files: s3://{bucket}/{p} -> {dest}", flush=True)
+    objs = [o for page in c.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=p)
+            for o in page.get("Contents", []) if o["Key"] != p]
+    total = sum(o["Size"] for o in objs) / 2**30
+    print(f"download s3://{bucket}/{p} ({len(objs)} files, {total:.1f} GiB) -> {dest}", flush=True)
+    n, done, t0 = 0, 0.0, time.time()
+    for i, o in enumerate(objs, 1):
+        f = dest / o["Key"][len(p):]
+        done += o["Size"] / 2**30
+        if f.exists() and f.stat().st_size == o["Size"]:
+            continue
+        f.parent.mkdir(parents=True, exist_ok=True)
+        c.download_file(bucket, o["Key"], str(f))
+        n += 1
+        if o["Size"] > 100 * 2**20:  # 큰 파일(가중치 샤드)마다 진행률
+            print(f"  [{i}/{len(objs)}] {done:.1f}/{total:.1f} GiB ({time.time() - t0:.0f}s)", flush=True)
+    print(f"downloaded {n} files in {time.time() - t0:.0f}s", flush=True)
 
 
 def upload_dir(src: Path, bucket: str, prefix: str) -> None:
@@ -194,6 +197,9 @@ def main() -> None:
         lr_scheduler_type="cosine", warmup_ratio=0.03, bf16=True, logging_steps=5, save_strategy="no",
         gradient_checkpointing=True, gradient_checkpointing_kwargs={"use_reentrant": False},
         max_length=a.max_seq_len, completion_only_loss=True, report_to=report_to,
+        # TRL 1.7 기본 "chunked_nll" 은 device_map 으로 여러 GPU 에 나눈 모델에서 라벨/hidden 장치가 달라 실패
+        # → 표준 nll (transformers 손실이 라벨을 logits 장치로 옮김)
+        loss_type="nll",
         run_name=f"{a.adapter_name}-{a.version}", seed=a.seed, dataloader_num_workers=2)
     trainer = SFTTrainer(model=model, args=cfg, train_dataset=ds, processing_class=tok, peft_config=lcfg)
     trainer.model.print_trainable_parameters()
