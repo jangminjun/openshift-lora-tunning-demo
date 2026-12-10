@@ -128,6 +128,7 @@ def deploy_serving(tp: int | None = None, max_loras: int = 2, max_lora_rank: int
         "serving/vllm-isvc.yaml", ISVC_NAME=CFG.isvc_name, VLLM_IMAGE=CFG.vllm_image, PYTHON_IMAGE=CFG.python_image,
         BASE_MODEL_URI=CFG.base_model_s3_uri, GPU_LABEL_KEY=key, GPU_LABEL_VALUE=val, TP=tp, MAX_LORAS=max_loras,
         MAX_LORA_RANK=max_lora_rank, MAX_MODEL_LEN=max_model_len,
+        GPU_MEM_UTIL=CFG.gpu_mem_util, MAX_NUM_SEQS=CFG.max_num_seqs, CUDAGRAPH_MAX=CFG.cudagraph_max,
         AUTOLOAD=",".join(f"{k}={v}" for k, v in (autoload or {}).items()))
     k8s.apply(objs)
 

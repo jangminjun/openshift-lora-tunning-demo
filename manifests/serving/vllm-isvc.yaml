@@ -1,6 +1,6 @@
 # vLLM (TP=2, 멀티 LoRA) + adapter-sync 사이드카. KServe RawDeployment.
 # 변수: NAMESPACE, ISVC_NAME, VLLM_IMAGE, PYTHON_IMAGE, BASE_MODEL_URI, GPU_LABEL_KEY, GPU_LABEL_VALUE,
-#       TP, MAX_LORAS, MAX_LORA_RANK, MAX_MODEL_LEN, AUTOLOAD
+#       TP, MAX_LORAS, MAX_LORA_RANK, MAX_MODEL_LEN, AUTOLOAD, GPU_MEM_UTIL, MAX_NUM_SEQS, CUDAGRAPH_MAX
 apiVersion: serving.kserve.io/v1beta1
 kind: InferenceService
 metadata:
@@ -33,7 +33,10 @@ spec:
           - --max-cpu-loras=8
           - --max-lora-rank=${MAX_LORA_RANK}
           - --max-model-len=${MAX_MODEL_LEN}
-          - --gpu-memory-utilization=0.90
+          - --gpu-memory-utilization=${GPU_MEM_UTIL}
+          # L4 24GB: 가중치+LoRA 슬롯이 장당 약 17GiB → CUDA graph(기본 512까지 4.7GiB)를 줄여야 KV 캐시가 남는다
+          - --max-num-seqs=${MAX_NUM_SEQS}
+          - --max-cudagraph-capture-size=${CUDAGRAPH_MAX}
         env:
           - {name: STORAGE_URI, value: "${BASE_MODEL_URI}"}
           - {name: VLLM_ALLOW_RUNTIME_LORA_UPDATING, value: "True"}

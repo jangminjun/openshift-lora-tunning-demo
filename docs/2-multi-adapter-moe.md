@@ -27,7 +27,7 @@
 | 보조 노드 | SNO 노드(g6.16xlarge, CPU 만 사용): MinIO, 라우터, 워크벤치(평가·부하 테스트 클라이언트) |
 | 어댑터 공통 설정 | r=16, alpha=32, 대상 attention + expert MLP, 라우터(`mlp.gate`) 동결, 3 epoch |
 
-어댑터 1개 약 1.7GB(expert 포함) × 5개 → vLLM LoRA 슬롯 약 8.5GB (TP=4로 장당 약 2.1GB). 장당 가중치 약 15.3GB와 합치면 약 17.4GB, `--gpu-memory-utilization=0.90`(약 20GB) 안에서 KV 캐시 약 3GB가 남는다 (8K 컨텍스트 동시 수십 건). 부족하면 `--max-loras` 를 줄이거나 `--max-model-len` 을 낮춘다.
+어댑터 1개 약 1.7GB(expert 포함) × 5개 → vLLM LoRA 슬롯 약 8.5GB (TP=4로 장당 약 2.1GB). 시나리오 1 실측(`--max-loras=2`)에서 장당 가중치+LoRA 슬롯이 16.8GiB였다. `--max-loras=5` 면 약 1GiB 더 든다. `--gpu-memory-utilization=0.95`, CUDA graph 캡처 64까지로 KV 캐시를 확보하고, 부족하면 `--max-loras` 를 줄이거나 `--max-model-len` 을 낮춘다.
 
 ---
 

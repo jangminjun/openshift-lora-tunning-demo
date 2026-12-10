@@ -65,6 +65,10 @@ class Config:
     train_gpus: int = field(default_factory=lambda: int(_env("TRAIN_GPUS", "4")))
     serve_tp: int = field(default_factory=lambda: int(_env("SERVE_TP", "4")))
     analysis_gpus: int = field(default_factory=lambda: int(_env("ANALYSIS_GPUS", "4")))
+    # vLLM 메모리 (L4 기준. L40S 면 0.90 / 256 / 512 로 올려도 됨)
+    gpu_mem_util: float = field(default_factory=lambda: float(_env("GPU_MEM_UTIL", "0.95")))
+    max_num_seqs: int = field(default_factory=lambda: int(_env("MAX_NUM_SEQS", "64")))
+    cudagraph_max: int = field(default_factory=lambda: int(_env("CUDAGRAPH_MAX", "64")))
 
     # --- 프롬프트 ---
     ocp_system_prompt: str = "당신은 사내 OpenShift 장애 대응 도우미입니다."

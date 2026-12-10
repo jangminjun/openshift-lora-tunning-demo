@@ -105,6 +105,7 @@ oc get nodes -l gpu-type=l4 -w
 | `DEMO_NAMESPACE` | `lora-demo` |
 | `BASE_MODEL_ID` / `BASE_MODEL_PREFIX` | `Qwen/Qwen3-30B-A3B-Instruct-2507` / `qwen3-30b-a3b-instruct-2507` |
 | `ISVC_NAME` | `qwen3-moe` |
+| `GPU_MEM_UTIL` / `MAX_NUM_SEQS` / `CUDAGRAPH_MAX` | `0.95` / `64` / `64` (L4 에서 KV 캐시 확보용. L40S 면 `0.90` / `256` / `512`) |
 | `VLLM_URL` | `http://<ISVC_NAME>-predictor.<ns>.svc.cluster.local:8080` (KServe headless 서비스라 컨테이너 포트로 직접 호출) |
 | `GPU_NODE_LABEL` | `gpu-type=l4` |
 | `TRAIN_GPUS` / `SERVE_TP` / `ANALYSIS_GPUS` | `4` / `4` / `4` (L4 24GB 기준. L40S × 4 노드면 `2` / `2` / `2` + `GPU_NODE_LABEL=gpu-type=l40s`) |
@@ -117,6 +118,7 @@ oc get nodes -l gpu-type=l4 -w
 | MinIO `ImagePullBackOff` (unauthorized) | `quay.io/minio/minio` 공개 배포 중단 → 저장소의 `minio.yaml` 은 `docker.io/bitnamilegacy/minio` 사용 |
 | vLLM 호출이 connection refused | predictor 서비스가 headless (`rawDeploymentServiceConfig: Headless`) → `:8080` 으로 호출 |
 | GPU Machine 이 `Failed` (InsufficientInstanceCapacity) | GPU 재고 부족 → 다른 AZ 로 MachineSet 재생성 |
+| vLLM `No available memory for the cache blocks` | GPU 메모리 부족 → `CUDAGRAPH_MAX`·`MAX_NUM_SEQS` 를 낮추거나 `GPU_MEM_UTIL` 을 올림 |
 | `envsubst: command not found` (macOS) | 2) 의 sed 대안 사용 |
 
 ## 7. 데이터 출처와 라이선스

@@ -70,7 +70,7 @@
 | 용도 | GPU | 배치 |
 |---|---|---|
 | 학습 | L4 × 4 (96GB) | 가중치 61GB를 4장에 균등 분산(`device_map=auto` + 장당 상한 약 16GiB 자동 계산) + LoRA·옵티마이저·활성값 (장당 여유 약 6GB) |
-| 서빙 | L4 × 4 (96GB) | vLLM `--tensor-parallel-size 4` (KV head 4개라 TP=4 가 최대), 장당 가중치 약 15.3GB + LoRA 슬롯 + KV 캐시 |
+| 서빙 | L4 × 4 (96GB) | vLLM `--tensor-parallel-size 4` (KV head 4개라 TP=4 가 최대). 실측 장당 가중치+LoRA 슬롯 16.8GiB → `--gpu-memory-utilization=0.95`, `--max-cudagraph-capture-size=64`, `--max-num-seqs=64` 로 KV 캐시 확보 (기본 CUDA graph 512 는 4.7GiB 를 써서 KV 캐시가 음수가 됨) |
 
 24GB 1~2장에는 가중치가 들어가지 않는다 → 학습·서빙·분석 모두 4장 단위. 학습이 메모리 부족이면 `--max-seq-len` 을 줄이거나, 서빙을 내린 상태에서 `TRAIN_GPUS=6` 으로 돌린다.
 
