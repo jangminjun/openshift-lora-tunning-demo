@@ -436,7 +436,7 @@ s3://lora-adapters/ocp-helper/
   "dataset": {"uri": "s3://datasets/ocp-helper/train.jsonl", "sha256": "…", "samples": 1500},
   "lora": {"r": 16, "alpha": 32, "dropout": 0.05,
            "target_modules": ["q_proj","k_proj","v_proj","o_proj","gate_proj","up_proj","down_proj"]},
-  "train": {"epochs": 3, "lr": 1e-4, "max_seq_len": 2048, "gpus": 2},
+  "train": {"epochs": 1, "lr": 1e-4, "max_seq_len": 2048, "gpus": 2},
   "metrics": {"train_loss": 0.0, "eval_format_rate": 0.0},
   "created_at": "2026-12-10T00:00:00Z"
 }
@@ -476,12 +476,12 @@ s3://lora-adapters/ocp-helper/
 
 | 항목 | v1 (덜 학습) | v2 (충분히 학습) |
 |---|---|---|
-| 학습 샘플 | 300 | 1,500 |
-| epoch | 1 | 3 |
+| 학습 샘플 | 300 | 전체 (장애 1,500 + 도메인 밖 약 150) |
+| epoch | 1 | 1 (L4 × 4 실측 1건당 약 7초 → 3 epoch 는 9~10시간이라 1 epoch, 약 3시간. 부족하면 v3 로 추가) |
 | LoRA r / alpha | 8 / 16 | 16 / 32 |
-| target_modules | attention (`q,k,v,o_proj`) | attention + **expert MLP** (`gate,up,down_proj`) |
+| target_modules | attention (`q,k,v,o_proj`) | attention + **expert MLP** (transformers 5: `target_parameters` = `mlp.experts.gate_up_proj`, `mlp.experts.down_proj`) |
 | 라우터(`mlp.gate`) | 동결 | 동결 |
-| 어댑터 크기 | 수십 MB | 약 1.7GB |
+| 어댑터 크기 | 수십 MB | 약 2.4GB (fp32 저장, r=8 smoke 실측 1.2GB) |
 | 예상 소요 | 5~10분 | 40~90분 (HF MoE 구현은 expert 루프라 느림) |
 
 PyTorchJob 골격:
@@ -509,7 +509,7 @@ spec:
                 - --adapter-name=ocp-helper
                 - --version=v2
                 - --num-samples=1500
-                - --epochs=3
+                - --epochs=1
                 - --lora-r=16
                 - --lora-alpha=32
                 - --target=attn,experts

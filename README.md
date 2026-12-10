@@ -88,7 +88,7 @@ oc get nodes -l gpu-type=l4 -w
 |---|---|---|
 | 00_setup | 환경 확인, 버킷, 베이스 모델 미러링(61GB), vLLM 배포 | 40~60분 |
 | 01_generate_data | `ocp-helper-ko` 생성 (교사 = base vLLM), S3 저장, 검수 | 20~40분 |
-| 02_train | 스모크 테스트 → v1(attention, 300건) → v2(attention+expert, 전체) | 1~2시간 |
+| 02_train | 스모크 테스트 → v1(attention, 300건) → v2(attention+expert, 전체 1 epoch) | 4~5시간 (v2 약 3~4시간) |
 | 03_serve_and_load | v1·v2 런타임 로드, 파드 재시작 없음 확인 | 5분 |
 | 04_compare | 데모 ①~⑥ 나란히 보기, 평가 120건 채점, judge, KMMLU | 20~30분 |
 | 05_multi_data | sql-gen / json-extract / summarize / multi-task / mixed-eval / router 데이터 | 1~2시간 |
