@@ -77,13 +77,26 @@ def download(prefix: str) -> Path:
     return dest
 
 
+def is_3d_moe_adapter(path: Path) -> bool:
+    try:
+        cfg = json.loads((path / "adapter_config.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return any("experts" in t for t in (cfg.get("target_parameters") or []))
+
+
 def load(name: str, prefix: str) -> dict:
     with LOCK:
         t0 = time.time()
         path = download(prefix)
         if name in LOADED:
             vllm_post("/v1/unload_lora_adapter", {"lora_name": name})
-        code, msg = vllm_post("/v1/load_lora_adapter", {"lora_name": name, "lora_path": str(path)})
+        body = {"lora_name": name, "lora_path": str(path)}
+        if is_3d_moe_adapter(path):
+            # PEFT target_parameters(mlp.experts.gate_up_proj/down_proj) 로 학습한 expert LoRA 는 3D(fused) 레이아웃.
+            # vLLM 은 --enable-mixed-moe-lora-format 과 이 플래그가 함께 있어야 2D 로 변환해 로드한다.
+            body["is_3d_lora_weight"] = True
+        code, msg = vllm_post("/v1/load_lora_adapter", body)
         if code != 200:
             raise RuntimeError(f"vLLM load 실패 {code}: {msg}")
         LOADED[name] = prefix

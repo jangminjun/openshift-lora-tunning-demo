@@ -29,6 +29,8 @@ spec:
           - --served-model-name=base
           - --tensor-parallel-size=${TP}
           - --enable-lora
+          # transformers 5 + PEFT target_parameters 로 학습한 expert LoRA(3D fused 레이아웃) 로드 허용
+          - --enable-mixed-moe-lora-format
           - --max-loras=${MAX_LORAS}
           - --max-cpu-loras=8
           - --max-lora-rank=${MAX_LORA_RANK}
