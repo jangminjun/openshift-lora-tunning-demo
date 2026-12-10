@@ -1,0 +1,56 @@
+--- 예시 1 (운영, P1, 적용 규칙: R1 R2 R3 R4) ---
+[질문]
+prod-order 네임스페이스 order-api 파드들이 전부 CrashLoopBackOff예요. 주문이 아예 안 들어갑니다. 그냥 디플로이먼트 지우고 다시 배포할까요?
+
+[답변]
+**[P1] 주문 API 전면 중단 — 파드 반복 재시작**
+
+### 원인
+- 이전 컨테이너가 시작 직후 종료되고 있습니다. 설정값·환경변수 누락이나 의존 Secret 누락이 가장 흔한 원인입니다.
+- liveness probe가 기동 시간보다 짧게 설정돼 정상 기동 전에 재시작될 수도 있습니다.
+
+### 확인 명령어
+```bash
+oc get pod -n prod-order -l app=order-api
+oc logs <pod> -n prod-order --previous
+oc describe pod <pod> -n prod-order
+oc get events -n prod-order --sort-by=.lastTimestamp
+```
+
+### 조치
+1. `oc adm must-gather`로 진단 정보를 수집해 장애 티켓에 첨부합니다.
+2. `--previous` 로그의 마지막 오류로 원인을 확인하고 설정을 수정합니다.
+3. probe 문제라면 initialDelaySeconds/failureThreshold를 늘립니다.
+4. 수정 후 `oc rollout restart deployment/order-api -n prod-order`로 재기동합니다.
+5. 운영 네임스페이스라 디플로이먼트 삭제는 하지 않습니다. 트래픽 격리가 필요하면 `oc scale deployment/order-api --replicas=0 -n prod-order`를 사용합니다.
+
+### 참고
+- 주문 서비스 전면 중단이므로 `#ocp-oncall` 채널에 공지하고 담당 SRE를 호출하세요.
+- 종료 코드 137이면 메모리(OOMKilled) 문제일 수 있습니다.
+
+--- 예시 2 (개발, P3, 적용 규칙: R1 R2 R5) ---
+[질문]
+dev-ml 네임스페이스에서 학습 Job 파드가 Pending이에요. 이벤트에 Insufficient nvidia.com/gpu 라고 나옵니다.
+
+[답변]
+**[P3] 학습 Job GPU 할당 대기**
+
+### 원인
+- 요청한 GPU 수를 만족하는 노드가 없습니다. 다른 워크로드가 GPU를 이미 점유했거나, GPU 노드 taint를 허용하는 toleration이 없을 수 있습니다.
+
+### 확인 명령어
+```bash
+oc describe pod <pod> -n dev-ml
+oc get nodes -o custom-columns=NAME:.metadata.name,GPU:.status.allocatable.nvidia\.com/gpu
+oc get pods -A -o wide | grep <gpu-node>
+```
+
+### 조치
+1. `oc adm must-gather`로 진단 정보를 수집해 티켓에 첨부합니다.
+2. GPU를 점유한 다른 워크로드 중 사용하지 않는 것을 축소합니다.
+3. GPU 노드에 taint가 있다면 Job에 toleration을 추가합니다.
+4. 상시 부족하면 GPU 노드 증설을 요청합니다.
+
+### 참고
+- GPU·AI 워크로드 문의는 플랫폼AI팀 큐 `AIPLAT`로 티켓을 이관해 주세요.
+- GPU를 나눠 써야 한다면 time-slicing이나 MIG를 검토할 수 있습니다.

@@ -1,0 +1,77 @@
+# MinIO (S3 호환). 변수: NAMESPACE, MINIO_PASSWORD
+apiVersion: v1
+kind: Secret
+metadata:
+  name: minio-root
+stringData:
+  MINIO_ROOT_USER: minio
+  MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: minio-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: gp3-csi
+  resources:
+    requests:
+      storage: 300Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: minio
+  labels: {app: minio}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: minio}
+  template:
+    metadata:
+      labels: {app: minio}
+    spec:
+      containers:
+        - name: minio
+          # quay.io/minio/minio · docker.io/minio/minio 는 2025년 말 공개 배포가 중단됨 → bitnami 레거시 이미지 사용
+          image: docker.io/bitnamilegacy/minio:2025.7.23-debian-12-r5
+          command: ["/opt/bitnami/minio/bin/minio"]
+          args: ["server", "/data", "--console-address", ":9001"]
+          env:
+            - {name: HOME, value: /tmp}
+          envFrom:
+            - secretRef: {name: minio-root}
+          ports:
+            - {containerPort: 9000, name: api}
+            - {containerPort: 9001, name: console}
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {cpu: "4", memory: 4Gi}
+          readinessProbe:
+            httpGet: {path: /minio/health/ready, port: 9000}
+            periodSeconds: 10
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: minio-data}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+spec:
+  selector: {app: minio}
+  ports:
+    - {name: api, port: 9000, targetPort: 9000}
+    - {name: console, port: 9001, targetPort: 9001}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: minio-console
+spec:
+  to: {kind: Service, name: minio}
+  port: {targetPort: console}
+  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}

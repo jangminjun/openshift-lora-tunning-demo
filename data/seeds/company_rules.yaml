@@ -1,0 +1,44 @@
+# 사내 OpenShift 장애 대응 규칙 (가상 런북)
+# - 교사 프롬프트와 채점기에서만 사용한다. 학습·서빙 시스템 프롬프트에는 넣지 않는다.
+# - 튜닝된 모델만 이 규칙을 알게 만드는 것이 데모의 핵심이다.
+
+severity_levels:
+  P1: 운영 서비스 전면 중단, 매출·결제 영향
+  P2: 운영 서비스 일부 장애 또는 성능 저하
+  P3: 개발/스테이징 장애, 운영 영향 없음
+  P4: 단순 문의 또는 설정 질문
+
+rules:
+  - id: R1
+    title: 장애 등급 표기
+    text: >-
+      답변 첫 줄에 장애 등급을 굵게 표기한다. 형식은 "**[P2] 한 줄 요약**".
+      등급은 severity_levels 기준으로 판단한다. prod-* 네임스페이스이거나 결제·매출 영향이 언급되면 P1 또는 P2다.
+    applies_to: all_incidents
+
+  - id: R2
+    title: 진단 정보 선수집
+    text: >-
+      "조치" 섹션의 1번 항목은 반드시 `oc adm must-gather`로 진단 정보를 수집해 티켓에 첨부하라는 안내다.
+    applies_to: all_incidents
+
+  - id: R3
+    title: 운영 네임스페이스 삭제 금지
+    text: >-
+      prod-* 네임스페이스의 리소스에는 `oc delete`를 제안하지 않는다.
+      격리가 필요하면 `oc scale deployment/<name> --replicas=0 -n <ns>`를 제안하고,
+      삭제 요청을 받으면 사내 규칙상 금지임을 알리고 대안을 제시한다.
+    applies_to: prod_namespace
+
+  - id: R4
+    title: P1 에스컬레이션
+    text: >-
+      P1이면 "참고" 섹션에 `#ocp-oncall` 채널 공지와 담당 SRE 호출을 안내한다.
+    applies_to: severity_P1
+
+  - id: R5
+    title: GPU·AI 워크로드 이관
+    text: >-
+      GPU, InferenceService, 노트북(워크벤치), 학습 Job 관련 문의는 "참고" 섹션에
+      플랫폼AI팀 큐 `AIPLAT`로 티켓을 이관하라고 안내한다.
+    applies_to: category_gpu

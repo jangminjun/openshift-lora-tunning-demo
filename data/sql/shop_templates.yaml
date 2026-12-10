@@ -1,0 +1,41 @@
+# 쇼핑몰 DB 보강 데이터 템플릿 (질문 표현 여러 개 + 정답 SQL). {변수}는 생성기가 채운다.
+# 데모 기준일은 2026-12-10. 데모 T4(오늘 02:40~03:30 결제실패)와 같은 질문은 학습에 넣지 않는다 (기간 조회 패턴만 학습).
+- id: region_grade_count
+  questions: ["{region} 지역 {grade} 고객이 몇 명이야?", "{region}에 사는 {grade} 등급 고객 수 알려줘", "{grade} 고객 중 {region} 거주자 수"]
+  sql: "SELECT COUNT(*) FROM customers WHERE region = '{region}' AND grade = '{grade}'"
+- id: status_count_month
+  questions: ["{month}월에 {status} 상태인 주문 몇 건이야?", "2026년 {month}월 {status} 주문 건수 알려줘"]
+  sql: "SELECT COUNT(*) FROM orders WHERE status = '{status}' AND strftime('%Y-%m', ordered_at) = '2026-{month2}'"
+- id: top_products_category
+  questions: ["{category} 카테고리에서 가장 많이 팔린 상품 {n}개 보여줘", "{category} 판매 수량 상위 {n}개 상품이 뭐야?"]
+  sql: "SELECT p.name, SUM(oi.quantity) AS qty FROM order_items oi JOIN products p ON p.product_id = oi.product_id JOIN orders o ON o.order_id = oi.order_id WHERE p.category = '{category}' AND o.status NOT IN ('취소', '결제실패') GROUP BY p.product_id ORDER BY qty DESC LIMIT {n}"
+- id: revenue_by_region
+  questions: ["지역별 매출 합계를 큰 순서대로 보여줘", "어느 지역 매출이 제일 높아? 지역별로 다 보여줘"]
+  sql: "SELECT c.region, SUM(oi.quantity * oi.unit_price) AS revenue FROM orders o JOIN customers c ON c.customer_id = o.customer_id JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status IN ('결제완료', '배송중', '배송완료') GROUP BY c.region ORDER BY revenue DESC"
+- id: return_top
+  questions: ["올해 반품이 제일 많았던 상품 {n}개랑 반품 수량 알려줘", "2026년 반품 수량 상위 {n}개 상품"]
+  sql: "SELECT p.name, SUM(oi.quantity) AS returned FROM orders o JOIN order_items oi ON oi.order_id = o.order_id JOIN products p ON p.product_id = oi.product_id WHERE o.status = '반품' AND strftime('%Y', o.ordered_at) = '2026' GROUP BY p.product_id ORDER BY returned DESC LIMIT {n}"
+- id: status_between_dates
+  questions: ["{d1}부터 {d2}까지 {status} 주문이 몇 건이야?", "{d1} ~ {d2} 기간 {status} 상태 주문 수 알려줘"]
+  sql: "SELECT COUNT(*) FROM orders WHERE status = '{status}' AND ordered_at BETWEEN '{d1} 00:00:00' AND '{d2} 23:59:59'"
+- id: payfail_by_day
+  questions: ["{d1}부터 {d2}까지 날짜별 결제실패 주문 수 보여줘", "{d1}~{d2} 일별 결제실패 건수"]
+  sql: "SELECT date(ordered_at) AS day, COUNT(*) FROM orders WHERE status = '결제실패' AND ordered_at BETWEEN '{d1} 00:00:00' AND '{d2} 23:59:59' GROUP BY day ORDER BY day"
+- id: grade_avg_order
+  questions: ["등급별 평균 주문 금액 알려줘", "고객 등급마다 주문 1건당 평균 금액이 얼마야?"]
+  sql: "SELECT c.grade, AVG(t.amount) FROM (SELECT o.order_id, o.customer_id, SUM(oi.quantity * oi.unit_price) AS amount FROM orders o JOIN order_items oi ON oi.order_id = o.order_id GROUP BY o.order_id) t JOIN customers c ON c.customer_id = t.customer_id GROUP BY c.grade"
+- id: new_customers_year
+  questions: ["{year}년에 가입한 고객 수", "{year}년 신규 가입자 몇 명이야?"]
+  sql: "SELECT COUNT(*) FROM customers WHERE strftime('%Y', joined_at) = '{year}'"
+- id: customer_top_spend
+  questions: ["{region} 고객 중 구매 금액 상위 {n}명 이름이랑 금액", "{region} 지역 큰손 고객 {n}명 뽑아줘"]
+  sql: "SELECT c.name, SUM(oi.quantity * oi.unit_price) AS spent FROM customers c JOIN orders o ON o.customer_id = c.customer_id JOIN order_items oi ON oi.order_id = o.order_id WHERE c.region = '{region}' AND o.status IN ('결제완료', '배송중', '배송완료') GROUP BY c.customer_id ORDER BY spent DESC LIMIT {n}"
+- id: category_price_avg
+  questions: ["카테고리별 평균 상품 가격", "상품 카테고리마다 평균 가격 보여줘"]
+  sql: "SELECT category, AVG(price) FROM products GROUP BY category"
+- id: cancel_rate_month
+  questions: ["2026년 {month}월 전체 주문 중 취소 비율이 얼마야?", "{month}월 주문 취소율 계산해줘 (2026년)"]
+  sql: "SELECT ROUND(100.0 * SUM(CASE WHEN status = '취소' THEN 1 ELSE 0 END) / COUNT(*), 2) FROM orders WHERE strftime('%Y-%m', ordered_at) = '2026-{month2}'"
+- id: no_order_customers
+  questions: ["2026년 {month}월에 한 번도 주문 안 한 {grade} 고객 수", "{grade} 고객 중 2026년 {month}월 주문 이력이 없는 사람 몇 명?"]
+  sql: "SELECT COUNT(*) FROM customers c WHERE c.grade = '{grade}' AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id AND strftime('%Y-%m', o.ordered_at) = '2026-{month2}')"

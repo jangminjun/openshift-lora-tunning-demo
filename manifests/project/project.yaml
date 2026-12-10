@@ -1,0 +1,10 @@
+# 클러스터 관리자가 1회 적용: oc apply -f manifests/project/project.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lora-demo
+  labels:
+    opendatahub.io/dashboard: "true"
+    modelmesh-enabled: "false"
+  annotations:
+    openshift.io/display-name: LoRA MoE Demo

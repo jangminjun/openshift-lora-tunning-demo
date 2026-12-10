@@ -1,0 +1,10 @@
+# 워크벤치(RHOAI 3.5 PyTorch / Data Science 이미지)에 대부분 이미 들어 있다. 없는 것만 설치된다.
+pyyaml>=6
+requests>=2.31
+tqdm>=4.66
+kubernetes>=29
+boto3>=1.34
+pandas>=2.1
+numpy>=1.26
+scikit-learn>=1.4
+matplotlib>=3.8

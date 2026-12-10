@@ -1,0 +1,30 @@
+# OpenShift AI S3 Connection + KServe storage-initializer 용 Secret/ServiceAccount.
+# 변수: NAMESPACE, MINIO_PASSWORD
+apiVersion: v1
+kind: Secret
+metadata:
+  name: s3-minio
+  labels:
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/managed: "true"
+  annotations:
+    opendatahub.io/connection-type-ref: s3
+    openshift.io/display-name: s3-minio
+    # KServe storage-initializer 가 읽는 설정
+    serving.kserve.io/s3-endpoint: minio.${NAMESPACE}.svc.cluster.local:9000
+    serving.kserve.io/s3-usehttps: "0"
+    serving.kserve.io/s3-verifyssl: "0"
+    serving.kserve.io/s3-region: us-east-1
+stringData:
+  AWS_ACCESS_KEY_ID: minio
+  AWS_SECRET_ACCESS_KEY: ${MINIO_PASSWORD}
+  AWS_S3_ENDPOINT: http://minio.${NAMESPACE}.svc.cluster.local:9000
+  AWS_S3_BUCKET: lora-adapters
+  AWS_DEFAULT_REGION: us-east-1
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lora-demo-s3
+secrets:
+  - name: s3-minio

@@ -1,0 +1,31 @@
+# 워크벤치(노트북)에서 Job/PyTorchJob/InferenceService 를 만들기 위한 권한.
+# 워크벤치 서비스 계정 이름 = 워크벤치 이름. 아래 WORKBENCH 를 바꿔서 적용:
+#   sed 's/WORKBENCH/<워크벤치이름>/' manifests/rbac/workbench-rbac.yaml | oc apply -f -
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: workbench-edit
+  namespace: lora-demo
+subjects:
+  - kind: ServiceAccount
+    name: WORKBENCH
+    namespace: lora-demo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: edit
+---
+# 기본 edit 롤에는 PyTorchJob 이 없다 (RHOAI 3.5 Training Operator 는 edit 에 집계되지 않음)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: workbench-training-edit
+  namespace: lora-demo
+subjects:
+  - kind: ServiceAccount
+    name: WORKBENCH
+    namespace: lora-demo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubeflow-training-edit

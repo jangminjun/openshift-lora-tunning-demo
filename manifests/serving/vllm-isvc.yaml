@@ -1,0 +1,91 @@
+# vLLM (TP=2, 멀티 LoRA) + adapter-sync 사이드카. KServe RawDeployment.
+# 변수: NAMESPACE, ISVC_NAME, VLLM_IMAGE, PYTHON_IMAGE, BASE_MODEL_URI, GPU_LABEL_KEY, GPU_LABEL_VALUE,
+#       TP, MAX_LORAS, MAX_LORA_RANK, MAX_MODEL_LEN, AUTOLOAD
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: ${ISVC_NAME}
+  annotations:
+    serving.kserve.io/deploymentMode: RawDeployment
+    openshift.io/display-name: Qwen3-30B-A3B + LoRA
+  labels:
+    opendatahub.io/dashboard: "true"
+spec:
+  predictor:
+    serviceAccountName: lora-demo-s3
+    minReplicas: 1
+    maxReplicas: 1
+    nodeSelector:
+      ${GPU_LABEL_KEY}: ${GPU_LABEL_VALUE}
+    tolerations:
+      - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+    containers:
+      - name: kserve-container
+        image: ${VLLM_IMAGE}
+        command: ["python", "-m", "vllm.entrypoints.openai.api_server"]
+        args:
+          - --port=8080
+          - --model=/mnt/models
+          - --served-model-name=base
+          - --tensor-parallel-size=${TP}
+          - --enable-lora
+          - --max-loras=${MAX_LORAS}
+          - --max-cpu-loras=8
+          - --max-lora-rank=${MAX_LORA_RANK}
+          - --max-model-len=${MAX_MODEL_LEN}
+          - --gpu-memory-utilization=0.90
+        env:
+          - {name: STORAGE_URI, value: "${BASE_MODEL_URI}"}
+          - {name: VLLM_ALLOW_RUNTIME_LORA_UPDATING, value: "True"}
+          - {name: HF_HOME, value: /tmp/hf_home}
+        ports:
+          - {containerPort: 8080, protocol: TCP}
+        resources:
+          requests: {cpu: "8", memory: 96Gi, nvidia.com/gpu: "${TP}"}
+          limits: {cpu: "16", memory: 128Gi, nvidia.com/gpu: "${TP}"}
+        readinessProbe:
+          httpGet: {path: /health, port: 8080}
+          initialDelaySeconds: 60
+          periodSeconds: 10
+          failureThreshold: 6
+        startupProbe:
+          httpGet: {path: /health, port: 8080}
+          periodSeconds: 15
+          failureThreshold: 160
+        volumeMounts:
+          - {name: adapters, mountPath: /mnt/adapters}
+          - {name: shm, mountPath: /dev/shm}
+      - name: adapter-sync
+        image: ${PYTHON_IMAGE}
+        command: ["python", "/opt/sync/adapter_sync.py"]
+        env:
+          - {name: AUTOLOAD, value: "${AUTOLOAD}"}
+          - {name: AWS_S3_ENDPOINT, valueFrom: {secretKeyRef: {name: s3-minio, key: AWS_S3_ENDPOINT}}}
+          - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: s3-minio, key: AWS_ACCESS_KEY_ID}}}
+          - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: s3-minio, key: AWS_SECRET_ACCESS_KEY}}}
+          - {name: AWS_DEFAULT_REGION, value: us-east-1}
+        ports:
+          - {containerPort: 8090, protocol: TCP}
+        resources:
+          requests: {cpu: 200m, memory: 512Mi}
+          limits: {cpu: "2", memory: 4Gi}
+        volumeMounts:
+          - {name: adapters, mountPath: /mnt/adapters}
+          - {name: sync-script, mountPath: /opt/sync}
+    volumes:
+      - name: adapters
+        emptyDir: {sizeLimit: 40Gi}
+      - name: shm
+        emptyDir: {medium: Memory, sizeLimit: 16Gi}
+      - name: sync-script
+        configMap: {name: adapter-sync-script}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${ISVC_NAME}-adapter-sync
+spec:
+  selector:
+    serving.kserve.io/inferenceservice: ${ISVC_NAME}
+  ports:
+    - {name: http, port: 8090, targetPort: 8090}

@@ -1,0 +1,693 @@
+# OpenShift 장애 시드 카탈로그
+# - 시드 1건 = 장애 1종에 대한 사실 정보. 교사 모델은 이 사실만 근거로 답변을 만든다.
+# - holdout: true 인 시드는 학습에 쓰지 않고 평가셋(일반화 확인)에만 쓴다.
+# - 근거: OpenShift 4.20 공식 문서의 트러블슈팅 절차를 요약 (원문 복제 아님)
+
+# ---------------- Pod 기동 ----------------
+- id: pod-crashloop
+  category: Pod 기동
+  default_severity: P3
+  symptom: 파드가 CrashLoopBackOff 상태로 반복 재시작
+  causes:
+    - 애플리케이션 시작 오류 (설정값·환경변수 누락)
+    - liveness probe 설정이 과도해 정상 기동 전에 재시작
+    - 필요한 Secret/ConfigMap 미존재 또는 키 불일치
+  checks:
+    - oc get pod <pod> -n <ns>
+    - oc logs <pod> -n <ns> --previous
+    - oc describe pod <pod> -n <ns>
+    - oc get events -n <ns> --sort-by=.lastTimestamp
+  fixes:
+    - 이전 컨테이너 로그로 종료 원인 확인 후 설정 수정
+    - probe의 initialDelaySeconds/failureThreshold 조정
+    - 누락 리소스 생성 후 oc rollout restart deployment/<name> -n <ns>
+  refs:
+    - 종료 코드 137은 OOMKilled 또는 SIGKILL, 1은 애플리케이션 오류인 경우가 많다
+
+- id: pod-imagepull-auth
+  category: Pod 기동
+  default_severity: P3
+  symptom: ImagePullBackOff, 이벤트에 unauthorized 또는 authentication required
+  causes:
+    - 프라이빗 레지스트리 pull secret 미설정
+    - pull secret이 서비스 계정에 연결되지 않음
+    - 자격 증명 만료
+  checks:
+    - oc describe pod <pod> -n <ns>
+    - oc get secret -n <ns>
+    - oc get sa default -n <ns> -o yaml
+  fixes:
+    - oc create secret docker-registry <name> --docker-server=<registry> --docker-username=<user> --docker-password=<token> -n <ns>
+    - oc secrets link default <name> --for=pull -n <ns>
+    - 파드 재생성 (oc rollout restart deployment/<name> -n <ns>)
+  refs:
+    - 클러스터 전역 pull secret은 openshift-config 네임스페이스의 pull-secret에서 관리
+
+- id: pod-imagepull-notfound
+  category: Pod 기동
+  default_severity: P3
+  symptom: ImagePullBackOff, 이벤트에 manifest unknown 또는 not found
+  causes:
+    - 이미지 이름이나 태그 오타
+    - 태그가 레지스트리에서 삭제됨
+    - 내부 레지스트리 ImageStream 태그 미존재
+  checks:
+    - oc describe pod <pod> -n <ns>
+    - oc get is -n <ns>
+    - oc get deployment <name> -n <ns> -o jsonpath='{.spec.template.spec.containers[*].image}'
+  fixes:
+    - 올바른 이미지 태그로 수정 (oc set image deployment/<name> <container>=<image> -n <ns>)
+    - 태그 대신 digest로 고정해 재발 방지
+  refs:
+    - latest 태그 사용은 재현성 문제를 일으키므로 지양
+
+- id: pod-createcontainerconfigerror
+  category: Pod 기동
+  default_severity: P3
+  symptom: CreateContainerConfigError 상태
+  causes:
+    - 참조한 ConfigMap 또는 Secret이 없음
+    - 참조한 키(key)가 리소스에 없음
+  checks:
+    - oc describe pod <pod> -n <ns>
+    - oc get configmap,secret -n <ns>
+  fixes:
+    - 누락된 ConfigMap/Secret 또는 키 생성
+    - 선택 사항이면 configMapKeyRef.optional=true 설정
+  refs:
+    - 이벤트 메시지에 누락 리소스 이름이 표시된다
+
+- id: pod-init-failed
+  category: Pod 기동
+  default_severity: P3
+  symptom: 파드가 Init:CrashLoopBackOff 또는 Init:Error 상태
+  causes:
+    - init 컨테이너가 의존 서비스(DB 등)에 접속하지 못함
+    - init 컨테이너 스크립트 오류
+  checks:
+    - oc describe pod <pod> -n <ns>
+    - oc logs <pod> -c <init-container> -n <ns>
+  fixes:
+    - init 컨테이너 로그로 실패 원인 확인
+    - 의존 서비스 상태와 Service 이름·포트 확인
+  refs:
+    - init 컨테이너는 순서대로 실행되며 하나라도 실패하면 본 컨테이너가 시작되지 않는다
+
+- id: pod-pending-unschedulable
+  category: Pod 기동
+  default_severity: P3
+  symptom: 파드가 Pending 상태, 이벤트에 FailedScheduling
+  causes:
+    - 노드의 CPU/메모리 requests 여유 부족
+    - nodeSelector 또는 affinity에 맞는 노드 없음
+    - taint를 허용하는 toleration 없음
+  checks:
+    - oc describe pod <pod> -n <ns>
+    - oc get nodes -L node-role.kubernetes.io/worker
+    - oc describe node <node>
+  fixes:
+    - requests를 실제 사용량에 맞게 조정
+    - nodeSelector/toleration 수정
+    - 노드 증설 (MachineSet replicas 증가)
+  refs:
+    - 이벤트의 "0/3 nodes are available" 뒤 사유를 순서대로 확인
+
+# ---------------- 리소스 ----------------
+- id: res-oomkilled
+  category: 리소스
+  default_severity: P3
+  symptom: 컨테이너가 OOMKilled로 종료 (Exit Code 137)
+  causes:
+    - memory limits가 실제 사용량보다 작음
+    - 애플리케이션 메모리 누수
+    - JVM 등 런타임 힙 설정이 컨테이너 limit과 불일치
+  checks:
+    - oc describe pod <pod> -n <ns>
+    - oc adm top pod <pod> -n <ns> --containers
+    - oc get pod <pod> -n <ns> -o jsonpath='{.status.containerStatuses[*].lastState}'
+  fixes:
+    - 사용량 추이를 보고 limits 상향
+    - JVM은 -XX:MaxRAMPercentage로 컨테이너 limit 기반 힙 설정
+    - 누수 의심 시 힙 덤프 분석
+  refs:
+    - limits를 올려도 계속 죽으면 노드 MemoryPressure도 함께 확인
+
+- id: res-node-memorypressure
+  category: 리소스
+  default_severity: P2
+  symptom: 노드 MemoryPressure 컨디션 True, 파드 축출(Evicted) 발생
+  causes:
+    - 노드 전체 메모리 과다 할당 (limits 합이 노드 용량 초과)
+    - requests가 낮게 설정된 파드가 실제로 많은 메모리 사용
+  checks:
+    - oc describe node <node>
+    - oc adm top node
+    - oc get pods -A --field-selector=status.phase=Failed | grep Evicted
+  fixes:
+    - requests를 실사용량에 맞춰 상향해 스케줄러가 정확히 배치하도록 함
+    - 메모리 사용이 큰 워크로드를 다른 노드로 분산
+    - Evicted 파드 정리 (운영 네임스페이스는 사내 규칙 준수)
+  refs:
+    - kubelet eviction 임계값은 KubeletConfig로 조정 가능
+
+- id: res-cpu-throttling
+  category: 리소스
+  default_severity: P3
+  symptom: 응답 지연, CPU throttling 지표 증가
+  causes:
+    - CPU limits가 너무 낮음
+  checks:
+    - oc adm top pod <pod> -n <ns> --containers
+    - oc describe pod <pod> -n <ns>
+  fixes:
+    - CPU limits 상향 또는 제거 (requests는 유지)
+    - HPA로 수평 확장
+  refs:
+    - container_cpu_cfs_throttled_periods_total 지표로 throttling 확인
+
+- id: res-quota-exceeded
+  category: 리소스
+  default_severity: P3
+  symptom: 배포 시 exceeded quota 오류, 파드가 생성되지 않음
+  causes:
+    - 네임스페이스 ResourceQuota 초과
+    - requests/limits 미지정 파드가 quota에 의해 거부
+  checks:
+    - oc get resourcequota -n <ns>
+    - oc describe resourcequota <name> -n <ns>
+    - oc get events -n <ns> --sort-by=.lastTimestamp
+  fixes:
+    - 불필요한 리소스 정리 또는 quota 증설 요청
+    - 파드에 requests/limits 명시
+  refs:
+    - ReplicaSet 이벤트에 forbidden exceeded quota 메시지가 남는다
+
+- id: res-limitrange
+  category: 리소스
+  default_severity: P4
+  symptom: 파드 생성 시 LimitRange 위반으로 거부
+  causes:
+    - 컨테이너 limits가 LimitRange max보다 큼
+    - limits/requests 비율 제한 위반
+  checks:
+    - oc get limitrange -n <ns> -o yaml
+    - oc get events -n <ns> --sort-by=.lastTimestamp
+  fixes:
+    - LimitRange 범위 안으로 requests/limits 조정
+  refs:
+    - LimitRange는 기본 requests/limits도 주입한다
+
+# ---------------- 스토리지 ----------------
+- id: sto-pvc-pending-wffc
+  category: 스토리지
+  default_severity: P3
+  symptom: PVC가 Pending, 이벤트에 waiting for first consumer
+  causes:
+    - StorageClass가 WaitForFirstConsumer 모드라 파드 스케줄 전까지 대기 (정상)
+    - 파드 자체가 스케줄되지 못해 PVC도 계속 대기
+  checks:
+    - oc get pvc -n <ns>
+    - oc describe pod <pod> -n <ns>
+    - oc get sc
+  fixes:
+    - 파드의 FailedScheduling 사유 해결
+    - nodeSelector/toleration 확인
+  refs:
+    - EBS 볼륨은 AZ에 종속된다
+
+- id: sto-pvc-pending-nosc
+  category: 스토리지
+  default_severity: P3
+  symptom: PVC가 Pending, 이벤트에 no persistent volumes available 또는 storageclass not found
+  causes:
+    - 존재하지 않는 StorageClass 지정
+    - 기본 StorageClass 미설정
+  checks:
+    - oc describe pvc <pvc> -n <ns>
+    - oc get sc
+  fixes:
+    - 올바른 storageClassName으로 PVC 재생성
+    - 기본 StorageClass 지정 (storageclass.kubernetes.io/is-default-class 어노테이션)
+  refs:
+    - PVC의 storageClassName은 생성 후 변경 불가
+
+- id: sto-multiattach
+  category: 스토리지
+  default_severity: P2
+  symptom: 파드가 ContainerCreating에서 멈춤, Multi-Attach error for volume
+  causes:
+    - RWO 볼륨이 이전 노드에서 detach되지 않음
+    - Deployment 롤링 업데이트로 두 파드가 같은 RWO 볼륨을 요구
+  checks:
+    - oc describe pod <pod> -n <ns>
+    - oc get volumeattachment
+  fixes:
+    - RWO 볼륨을 쓰는 Deployment는 strategy를 Recreate로 변경
+    - 이전 노드의 파드 종료 확인 후 재시도
+  refs:
+    - 여러 파드가 공유해야 하면 RWX 스토리지 사용
+
+- id: sto-volume-full
+  category: 스토리지
+  default_severity: P2
+  symptom: 애플리케이션 로그에 No space left on device
+  causes:
+    - PVC 용량 부족
+  checks:
+    - oc exec <pod> -n <ns> -- df -h
+    - oc get pvc <pvc> -n <ns>
+    - oc get sc <sc> -o jsonpath='{.allowVolumeExpansion}'
+  fixes:
+    - allowVolumeExpansion=true이면 oc patch pvc로 용량 확장
+    - 불필요한 데이터 정리, 로그 로테이션 설정
+  refs:
+    - 확장 후 파일시스템 리사이즈는 파드 재시작 시 반영될 수 있다
+
+# ---------------- 네트워크 ----------------
+- id: net-route-503
+  category: 네트워크
+  default_severity: P2
+  symptom: Route 접속 시 503 Application is not available
+  causes:
+    - Service selector가 파드 라벨과 불일치해 endpoint 없음
+    - 파드가 Ready가 아님 (readiness probe 실패)
+    - Route의 targetPort가 Service 포트와 불일치
+  checks:
+    - oc get route <route> -n <ns> -o yaml
+    - oc get svc <svc> -n <ns> -o wide
+    - oc get endpoints <svc> -n <ns>
+    - oc get pods -n <ns> --show-labels
+  fixes:
+    - Service selector를 파드 라벨에 맞게 수정
+    - readiness probe 실패 원인 해결
+    - Route targetPort 수정
+  refs:
+    - endpoint가 비어 있으면 라우터가 503을 반환한다
+
+- id: net-svc-no-endpoint
+  category: 네트워크
+  default_severity: P3
+  symptom: 클러스터 내부에서 Service 호출 시 connection refused
+  causes:
+    - Service에 연결된 endpoint 없음
+    - 컨테이너가 다른 포트에서 리슨
+  checks:
+    - oc get endpoints <svc> -n <ns>
+    - oc describe svc <svc> -n <ns>
+    - oc exec <pod> -n <ns> -- ss -lntp
+  fixes:
+    - selector와 targetPort 수정
+    - 애플리케이션 리슨 주소를 0.0.0.0으로 설정
+  refs:
+    - 127.0.0.1에만 바인딩하면 Service로 접근할 수 없다
+
+- id: net-networkpolicy
+  category: 네트워크
+  default_severity: P3
+  symptom: 다른 네임스페이스에서 접근 시 타임아웃
+  causes:
+    - NetworkPolicy가 해당 트래픽을 허용하지 않음
+  checks:
+    - oc get networkpolicy -n <ns>
+    - oc describe networkpolicy <name> -n <ns>
+  fixes:
+    - 필요한 namespaceSelector/podSelector를 허용하는 정책 추가
+    - 라우터 접근은 network.openshift.io/policy-group=ingress 라벨 기준으로 허용
+  refs:
+    - NetworkPolicy는 허용 목록 방식이며 하나라도 선택되면 나머지는 차단된다
+
+- id: net-dns-fail
+  category: 네트워크
+  default_severity: P2
+  symptom: 파드에서 서비스 이름 해석 실패 (no such host)
+  causes:
+    - 잘못된 서비스 FQDN
+    - DNS 오퍼레이터 또는 dns-default 파드 이상
+  checks:
+    - oc exec <pod> -n <ns> -- nslookup <svc>.<ns>.svc.cluster.local
+    - oc get pods -n openshift-dns
+    - oc get clusteroperator dns
+  fixes:
+    - FQDN 형식 <svc>.<ns>.svc.cluster.local 사용
+    - DNS 파드 이상 시 오퍼레이터 상태 확인
+  refs:
+    - 다른 네임스페이스 서비스는 이름만으로 해석되지 않는다
+
+- id: net-egress-blocked
+  category: 네트워크
+  default_severity: P3
+  symptom: 파드에서 외부 API 호출 시 타임아웃
+  causes:
+    - EgressFirewall 또는 사내 프록시 정책
+    - 클러스터 전역 프록시 설정 누락
+  checks:
+    - oc get egressfirewall -n <ns>
+    - oc get proxy cluster -o yaml
+    - oc exec <pod> -n <ns> -- curl -sv https://<host>
+  fixes:
+    - EgressFirewall 허용 규칙 추가
+    - HTTP_PROXY/NO_PROXY 환경변수 설정
+  refs:
+    - NO_PROXY에 .svc, .cluster.local 포함 필요
+
+# ---------------- 노드 ----------------
+- id: node-notready
+  category: 노드
+  default_severity: P2
+  symptom: 노드가 NotReady 상태
+  causes:
+    - kubelet 중지 또는 인증서 문제
+    - 노드 네트워크 단절
+    - 디스크·메모리 압박
+  checks:
+    - oc get nodes
+    - oc describe node <node>
+    - oc debug node/<node> -- chroot /host journalctl -u kubelet --since "30 min ago"
+  fixes:
+    - kubelet 로그로 원인 확인 후 조치
+    - 복구 불가 시 oc adm cordon <node> 후 oc adm drain <node> --ignore-daemonsets --delete-emptydir-data
+    - Machine API 관리 노드는 Machine 삭제로 교체
+  refs:
+    - 노드 컨디션(Ready, MemoryPressure, DiskPressure)을 함께 확인
+
+- id: node-diskpressure
+  category: 노드
+  default_severity: P2
+  symptom: 노드 DiskPressure 컨디션 True, 이미지 pull 실패 또는 파드 축출
+  causes:
+    - 컨테이너 이미지와 로그 누적
+    - emptyDir 대용량 사용
+  checks:
+    - oc describe node <node>
+    - oc debug node/<node> -- chroot /host df -h /var
+    - oc debug node/<node> -- chroot /host crictl images
+  fixes:
+    - 사용하지 않는 이미지 정리 (crictl rmi --prune)
+    - emptyDir에 sizeLimit 설정
+  refs:
+    - kubelet 이미지 GC 임계값은 KubeletConfig로 조정
+
+- id: node-csr-pending
+  category: 노드
+  default_severity: P3
+  symptom: 새 노드가 클러스터에 붙지 않음, Machine은 Provisioned 상태에서 멈춤
+  causes:
+    - 노드 CSR이 승인되지 않음
+  checks:
+    - oc get machine -n openshift-machine-api
+    - oc get csr
+  fixes:
+    - oc adm certificate approve <csr>
+    - 대기 중인 CSR 일괄 승인 후 노드 Ready 확인
+  refs:
+    - 클라이언트 CSR 승인 후 서버 CSR이 추가로 생성된다
+
+- id: node-machineset-capacity
+  category: 노드
+  default_severity: P3
+  symptom: MachineSet replicas를 늘렸는데 Machine이 Provisioning에서 진행되지 않음
+  causes:
+    - 클라우드 인스턴스 재고 부족 (InsufficientInstanceCapacity)
+    - 계정 vCPU 할당량 초과
+  checks:
+    - oc get machine -n openshift-machine-api
+    - oc describe machine <machine> -n openshift-machine-api
+    - oc logs deploy/machine-api-controllers -c machine-controller -n openshift-machine-api
+  fixes:
+    - 다른 가용 영역(AZ)의 MachineSet으로 재시도
+    - 인스턴스 타입 변경 또는 할당량 상향 요청
+  refs:
+    - Machine의 providerStatus.conditions에 클라우드 오류 메시지가 남는다
+
+# ---------------- 보안·권한 ----------------
+- id: sec-scc-runasuser
+  category: 보안·권한
+  default_severity: P3
+  symptom: 파드 생성 실패, unable to validate against any security context constraint
+  causes:
+    - 컨테이너가 root 또는 특정 UID로 실행되도록 지정
+    - restricted-v2 SCC가 요구 권한을 허용하지 않음
+  checks:
+    - oc describe pod <pod> -n <ns>
+    - oc get pod <pod> -n <ns> -o jsonpath='{.metadata.annotations.openshift\.io/scc}'
+    - oc adm policy scc-subject-review -f <deployment.yaml>
+  fixes:
+    - 이미지를 임의 UID로 실행 가능하게 수정 (그룹 0 권한)
+    - 꼭 필요하면 전용 서비스 계정에 최소 권한 SCC 부여 (anyuid는 최후 수단)
+  refs:
+    - 보안 예외는 보안팀 승인 대상
+
+- id: sec-rbac-forbidden
+  category: 보안·권한
+  default_severity: P4
+  symptom: oc 명령 또는 애플리케이션 API 호출 시 Forbidden
+  causes:
+    - 사용자 또는 서비스 계정에 필요한 Role 미부여
+  checks:
+    - oc auth can-i <verb> <resource> -n <ns> --as=<user>
+    - oc get rolebinding -n <ns>
+  fixes:
+    - 최소 권한 Role/RoleBinding 추가
+  refs:
+    - 서비스 계정 주체는 system:serviceaccount:<ns>:<sa>
+
+- id: sec-cert-expired
+  category: 보안·권한
+  default_severity: P1
+  symptom: 서비스 TLS 오류, x509 certificate has expired
+  causes:
+    - 애플리케이션 인증서 자동 갱신 실패
+  checks:
+    - oc get secret <tls-secret> -n <ns> -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -enddate
+    - oc get certificate -n <ns>
+  fixes:
+    - 인증서 재발급 후 Secret 갱신
+    - cert-manager 사용 시 Certificate 상태와 이벤트 확인
+  refs:
+    - 만료 알림을 모니터링에 등록
+
+# ---------------- 오퍼레이터·업그레이드 ----------------
+- id: op-co-degraded
+  category: 오퍼레이터·업그레이드
+  default_severity: P2
+  symptom: ClusterOperator가 Degraded=True
+  causes:
+    - 오퍼레이터 관리 파드 장애
+    - 의존 리소스(인증서, 설정) 오류
+  checks:
+    - oc get clusteroperators
+    - oc describe clusteroperator <name>
+    - oc get pods -n openshift-<name>
+  fixes:
+    - Degraded 메시지에 표시된 원인 리소스 조치
+    - 관련 네임스페이스 파드 로그 확인
+  refs:
+    - Degraded 상태가 지속되면 업그레이드가 진행되지 않는다
+
+- id: op-csv-failed
+  category: 오퍼레이터·업그레이드
+  default_severity: P3
+  symptom: OperatorHub로 설치한 오퍼레이터 CSV가 Failed
+  causes:
+    - 설치 권한 또는 의존 오퍼레이터 문제
+    - InstallPlan 수동 승인 대기
+  checks:
+    - oc get csv -n <ns>
+    - oc describe csv <csv> -n <ns>
+    - oc get installplan -n <ns>
+  fixes:
+    - InstallPlan 승인 (approved=true)
+    - 실패 원인 해결 후 Subscription 재생성
+  refs:
+    - CSV status.reason과 message로 원인 확인
+
+- id: op-olm-catalog
+  category: 오퍼레이터·업그레이드
+  default_severity: P3
+  symptom: OperatorHub에 오퍼레이터가 보이지 않음
+  causes:
+    - CatalogSource 파드 장애
+    - 연결이 끊긴 환경에서 미러 카탈로그 미구성
+  checks:
+    - oc get catalogsource -n openshift-marketplace
+    - oc get pods -n openshift-marketplace
+  fixes:
+    - CatalogSource 파드 재시작
+    - 미러 레지스트리 카탈로그 재구성
+  refs:
+    - CatalogSource status.connectionState로 상태 확인
+
+# ---------------- GPU·AI 워크로드 ----------------
+- id: gpu-insufficient
+  category: GPU·AI 워크로드
+  default_severity: P3
+  symptom: GPU 파드가 Pending, Insufficient nvidia.com/gpu
+  causes:
+    - GPU가 이미 다른 파드에 할당됨
+    - GPU 노드 taint에 대한 toleration 없음
+  checks:
+    - oc describe pod <pod> -n <ns>
+    - oc get nodes -o custom-columns=NAME:.metadata.name,GPU:.status.allocatable.nvidia\.com/gpu
+    - oc get pods -A -o wide | grep <gpu-node>
+  fixes:
+    - 사용하지 않는 GPU 워크로드 축소
+    - toleration 추가 또는 GPU 노드 증설
+  refs:
+    - GPU 공유가 필요하면 time-slicing 또는 MIG 검토
+
+- id: gpu-driver-failed
+  category: GPU·AI 워크로드
+  default_severity: P2
+  symptom: GPU 노드에서 nvidia-driver-daemonset 파드가 CrashLoopBackOff
+  causes:
+    - 커널 버전과 드라이버 빌드 불일치
+    - 엔타이틀먼트 또는 이미지 pull 문제
+  checks:
+    - oc get pods -n nvidia-gpu-operator -o wide
+    - oc logs <driver-pod> -n nvidia-gpu-operator -c nvidia-driver-ctr
+    - oc get clusterpolicy
+  fixes:
+    - 드라이버 로그의 빌드 오류 확인
+    - ClusterPolicy 드라이버 버전 조정
+  refs:
+    - operator-validator 파드가 Completed가 되어야 GPU가 할당 가능
+
+- id: gpu-isvc-notready
+  category: GPU·AI 워크로드
+  default_severity: P3
+  symptom: InferenceService가 NotReady, predictor 파드 Pending 또는 CrashLoopBackOff
+  causes:
+    - GPU 부족 또는 toleration 누락
+    - 모델 저장소(S3) 접속 실패로 storage-initializer 실패
+    - GPU 메모리 부족으로 서빙 런타임 기동 실패
+  checks:
+    - oc get inferenceservice <name> -n <ns>
+    - oc describe pod <predictor-pod> -n <ns>
+    - oc logs <predictor-pod> -n <ns> -c storage-initializer
+    - oc logs <predictor-pod> -n <ns> -c kserve-container
+  fixes:
+    - storage-initializer 로그로 S3 자격 증명·엔드포인트 확인
+    - vLLM은 --max-model-len, --gpu-memory-utilization 조정
+  refs:
+    - 대형 모델은 tensor parallel로 GPU 여러 장에 분산
+
+- id: gpu-workbench-pending
+  category: GPU·AI 워크로드
+  default_severity: P4
+  symptom: GPU 워크벤치(노트북)가 시작되지 않고 Pending
+  causes:
+    - 하드웨어 프로필의 GPU 수를 만족하는 노드 없음
+    - PVC 프로비저닝 대기
+  checks:
+    - oc get notebook -n <ns>
+    - oc describe pod <notebook-pod> -n <ns>
+  fixes:
+    - GPU 수를 줄이거나 GPU 노드 확보
+    - 하드웨어 프로필의 toleration 확인
+  refs:
+    - 워크벤치 이벤트는 대시보드에서도 확인 가능
+
+- id: gpu-training-oom
+  category: GPU·AI 워크로드
+  default_severity: P3
+  symptom: PyTorchJob 학습 파드가 CUDA out of memory로 실패
+  causes:
+    - 배치 크기나 시퀀스 길이가 GPU 메모리를 초과
+    - 모델이 단일 GPU에 들어가지 않음
+  checks:
+    - oc get pytorchjob <name> -n <ns>
+    - oc logs <master-pod> -n <ns>
+  fixes:
+    - per_device_train_batch_size 축소, gradient_accumulation_steps 증가
+    - gradient checkpointing 활성화
+    - GPU 여러 장에 모델 분산 또는 LoRA/QLoRA 사용
+  refs:
+    - nvidia-smi로 실제 메모리 사용량 확인 (oc exec)
+
+# ---------------- 홀드아웃 (평가 전용) ----------------
+- id: ho-upgrade-stuck
+  holdout: true
+  category: 오퍼레이터·업그레이드
+  default_severity: P2
+  symptom: 클러스터 업데이트가 특정 퍼센트에서 멈춤
+  causes:
+    - 특정 ClusterOperator가 Degraded 또는 Progressing에서 멈춤
+    - MachineConfigPool 업데이트 중 노드 drain 실패 (PodDisruptionBudget)
+  checks:
+    - oc get clusterversion
+    - oc get clusteroperators
+    - oc get mcp
+    - oc get pdb -A
+  fixes:
+    - 멈춘 ClusterOperator의 원인 해결
+    - drain을 막는 PodDisruptionBudget 확인 후 조정
+  refs:
+    - oc adm upgrade 출력의 경고 메시지 확인
+
+- id: ho-etcd-slow
+  holdout: true
+  category: 노드
+  default_severity: P1
+  symptom: API 응답이 매우 느리고 etcd leader 변경 경고 반복
+  causes:
+    - 컨트롤 플레인 노드 디스크 지연
+  checks:
+    - oc get pods -n openshift-etcd
+    - oc get clusteroperator etcd
+    - oc adm top node
+  fixes:
+    - 컨트롤 플레인 디스크 성능(IOPS) 상향
+    - etcd 조각 모음(defrag) 절차 검토
+  refs:
+    - etcd_disk_wal_fsync_duration_seconds 지표 확인
+
+- id: ho-hpa-not-scaling
+  holdout: true
+  category: 리소스
+  default_severity: P3
+  symptom: HPA가 스케일 아웃하지 않음, TARGETS에 unknown
+  causes:
+    - 파드에 CPU requests 미설정
+    - 메트릭 API 이상
+  checks:
+    - oc get hpa -n <ns>
+    - oc describe hpa <name> -n <ns>
+    - oc adm top pod -n <ns>
+  fixes:
+    - 컨테이너에 CPU requests 설정
+    - 메트릭 수집 상태 확인
+  refs:
+    - 사용률은 requests 대비 비율로 계산된다
+
+- id: ho-build-failed
+  holdout: true
+  category: Pod 기동
+  default_severity: P4
+  symptom: S2I 빌드가 Failed, 의존성 다운로드 실패
+  causes:
+    - 빌드 파드의 외부 접근 차단 (프록시 미설정)
+    - 빌드 리소스 부족
+  checks:
+    - oc get builds -n <ns>
+    - oc logs build/<build> -n <ns>
+  fixes:
+    - BuildConfig에 프록시 환경변수 설정
+    - 빌드 리소스 limits 상향
+  refs:
+    - 클러스터 전역 빌드 설정은 build.config.openshift.io/cluster
+
+- id: ho-gpu-mig-mismatch
+  holdout: true
+  category: GPU·AI 워크로드
+  default_severity: P3
+  symptom: MIG 설정 후 파드가 nvidia.com/gpu 리소스를 찾지 못함
+  causes:
+    - MIG strategy가 mixed인데 파드는 nvidia.com/gpu를 요청
+  checks:
+    - oc get node <node> -o json | jq '.status.allocatable'
+    - oc get clusterpolicy -o jsonpath='{.items[0].spec.mig.strategy}'
+  fixes:
+    - mixed 전략이면 nvidia.com/mig-<profile> 리소스로 요청
+    - 또는 single 전략으로 변경
+  refs:
+    - 노드 라벨 nvidia.com/mig.config로 적용 프로필 확인

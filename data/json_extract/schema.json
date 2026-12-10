@@ -1,0 +1,11 @@
+{
+  "category": "pod|storage|network|node|security|operator|gpu|other",
+  "severity": "P1|P2|P3|P4",
+  "service": "string",
+  "namespace": "string|null",
+  "cluster": "string|null",
+  "symptoms": ["string"],
+  "started_at": "YYYY-MM-DDTHH:MM|null",
+  "requested_action": "string",
+  "reporter": {"name": "string|null", "team": "string|null"}
+}

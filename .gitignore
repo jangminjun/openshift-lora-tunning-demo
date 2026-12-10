@@ -1,0 +1,8 @@
+.claude/settings.local.json
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+outputs/
+*.sqlite
+*.zip
+.venv/

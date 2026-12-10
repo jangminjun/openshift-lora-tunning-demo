@@ -1,0 +1,55 @@
+# 시나리오 2: adapter-router (OpenAI 호환 프록시). 변수: PYTHON_IMAGE, VLLM_URL, ROUTER_DATA_KEY, ADAPTER_MAP, FALLBACK, THRESHOLD
+# 코드는 ConfigMap adapter-router-code (app.py, classifier.py, domains.json, router_llm.txt) — ocp_lora.multi.deploy_router 가 만든다.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: adapter-router
+  labels: {app: adapter-router}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: adapter-router}
+  template:
+    metadata:
+      labels: {app: adapter-router}
+    spec:
+      containers:
+        - name: router
+          image: ${PYTHON_IMAGE}
+          command: ["bash", "-c"]
+          args:
+            - pip install -q --target /tmp/pylib fastapi uvicorn httpx scikit-learn boto3 &&
+              PYTHONPATH=/tmp/pylib:/opt/router python -m uvicorn app:app --host 0.0.0.0 --port 8000 --app-dir /opt/router
+          env:
+            - {name: VLLM_URL, value: "${VLLM_URL}"}
+            - {name: ROUTER_DATA_KEY, value: "${ROUTER_DATA_KEY}"}
+            - {name: ADAPTER_MAP, value: '${ADAPTER_MAP}'}
+            - {name: FALLBACK, value: "${FALLBACK}"}
+            - {name: THRESHOLD, value: "${THRESHOLD}"}
+            - {name: AWS_DEFAULT_REGION, value: us-east-1}
+            - {name: AWS_S3_ENDPOINT, valueFrom: {secretKeyRef: {name: s3-minio, key: AWS_S3_ENDPOINT}}}
+            - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: s3-minio, key: AWS_ACCESS_KEY_ID}}}
+            - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: s3-minio, key: AWS_SECRET_ACCESS_KEY}}}
+          ports:
+            - {containerPort: 8000}
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8000}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {cpu: "2", memory: 2Gi}
+          volumeMounts:
+            - {name: code, mountPath: /opt/router}
+      volumes:
+        - name: code
+          configMap: {name: adapter-router-code}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: adapter-router
+spec:
+  selector: {app: adapter-router}
+  ports:
+    - {name: http, port: 8000, targetPort: 8000}
