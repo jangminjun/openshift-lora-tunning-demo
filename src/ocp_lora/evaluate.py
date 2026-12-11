@@ -147,6 +147,10 @@ def judge(rows: list[dict], records: list[dict], seeds_by_id: dict, rules_text: 
             j = llm.parse_json_block(r.content)
         except ValueError:
             j = None
+        if isinstance(j, list):  # 심판이 [{...}] 로 감싸 답하는 경우
+            j = next((x for x in j if isinstance(x, dict)), None)
+        if not isinstance(j, dict):
+            j = None
         return dict(row, judge=j)
     return llm.batch(one, rows, workers=workers, desc="judge")
 
